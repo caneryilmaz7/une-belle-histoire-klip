@@ -1,0 +1,43 @@
+{
+  "sarki_adi": "Une Belle Histoire - Michel Fugain & Le Big Bazar",
+  "ses_dosyasi": "assets/sarki.mp3",
+  "cikti_dosyasi": "output/une_belle_histoire_klip.mp4",
+  "gecis_suresi": 1.0,
+  "sahneler": [
+    {
+      "id": 1,
+      "baslangic": 0.0,
+      "bitis": 14.0,
+      "gorsel": "assets/sahne_1.jpg",
+      "altyazi": "♪ Une Belle Histoire - Giriş ♪"
+    },
+    {
+      "id": 2,
+      "baslangic": 14.0,
+      "bitis": 19.0,
+      "gorsel": "assets/sahne_2.jpg",
+      "altyazi": "C'était un beau roman, c'était une belle histoire"
+    },
+    {
+      "id": 3,
+      "baslangic": 19.0,
+      "bitis": 24.0,
+      "gorsel": "assets/sahne_3.jpg",
+      "altyazi": "C'était une romance d'aujourd'hui"
+    },
+    {
+      "id": 4,
+      "baslangic": 24.0,
+      "bitis": 29.5,
+      "gorsel": "assets/sahne_4.jpg",
+      "altyazi": "Il rentrait chez lui, là-haut vers le brouillard"
+    },
+    {
+      "id": 5,
+      "baslangic": 29.5,
+      "bitis": 35.0,
+      "gorsel": "assets/sahne_5.jpg",
+      "altyazi": "Elle descendait dans le midi, le midi"
+    }
+  ]
+}
