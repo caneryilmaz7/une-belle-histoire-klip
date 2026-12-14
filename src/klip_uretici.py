@@ -1,22 +1,10 @@
 import json
 import os
+import subprocess
 import imageio
+import imageio_ffmpeg
 import numpy as np
-
-# NumPy 2.x uyumlulugu icin moviepy 0.2.x icindeki np.fromstring cagrisini yonlendir
-_orijinal_fromstring = np.fromstring
-
-
-def _frombuffer_uyumlu(s, dtype=float, count=-1, sep="", like=None):
-    if sep == "" and isinstance(s, (bytes, bytearray, memoryview)):
-        return np.frombuffer(s, dtype=dtype, count=count)
-    return _orijinal_fromstring(s, dtype=dtype, count=count, sep=sep)
-
-
-np.fromstring = _frombuffer_uyumlu
-
 from PIL import Image, ImageDraw, ImageFont
-from moviepy.editor import AudioFileClip
 
 
 def plani_oku(yol: str) -> dict:
@@ -87,7 +75,11 @@ def klip_olustur(plan_yolu: str = "data/sarki_plani.json", fps: int = 24) -> Non
         for idx, (sure, kare) in enumerate(sahne_verileri):
             kare_sayisi = max(1, int(round(sure * fps)))
             onceki_kare = sahne_verileri[idx - 1][1] if idx > 0 else None
-            gecis_kare_sayisi = int(round(gecis_suresi * fps)) if (onceki_kare is not None and gecis_suresi > 0) else 0
+            gecis_kare_sayisi = (
+                int(round(gecis_suresi * fps))
+                if (onceki_kare is not None and gecis_suresi > 0)
+                else 0
+            )
 
             for f_idx in range(kare_sayisi):
                 if f_idx < gecis_kare_sayisi and onceki_kare is not None:
@@ -103,15 +95,24 @@ def klip_olustur(plan_yolu: str = "data/sarki_plani.json", fps: int = 24) -> Non
     ses_yolu = plan["ses_dosyasi"]
 
     if os.path.exists(ses_yolu):
-        from moviepy.editor import VideoFileClip
-
-        video_klip = VideoFileClip(sessiz_video)
-        ses_klip = AudioFileClip(ses_yolu).subclip(0, min(toplam_sure, video_klip.duration))
-        final_klip = video_klip.set_audio(ses_klip)
-        final_klip.fps = fps
-        final_klip.write_videofile(cikti_yolu, fps=fps, codec="libx264", audio_codec="aac")
-        video_klip.close()
-        ses_klip.close()
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        komut = [
+            ffmpeg_exe,
+            "-y",
+            "-i",
+            sessiz_video,
+            "-i",
+            ses_yolu,
+            "-t",
+            str(toplam_sure),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-shortest",
+            cikti_yolu,
+        ]
+        subprocess.run(komut, check=True)
         if os.path.exists(sessiz_video):
             os.remove(sessiz_video)
     else:
