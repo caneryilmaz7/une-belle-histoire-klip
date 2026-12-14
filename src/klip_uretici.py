@@ -1,13 +1,66 @@
 import json
 import os
 import numpy as np
+
+# NumPy 2.x uyumlulugu icin moviepy 0.2.x icindeki np.fromstring cagrisini yonlendir
+_orijinal_fromstring = np.fromstring
+
+
+def _frombuffer_uyumlu(s, dtype=float, count=-1, sep="", like=None):
+    if sep == "" and isinstance(s, (bytes, bytearray, memoryview)):
+        return np.frombuffer(s, dtype=dtype, count=count)
+    return _orijinal_fromstring(s, dtype=dtype, count=count, sep=sep)
+
+
+np.fromstring = _frombuffer_uyumlu
+
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import (
     AudioFileClip,
-    CompositeVideoClip,
     ImageClip,
     concatenate_videoclips,
 )
+import moviepy.video.io.ffmpeg_writer as ffmpeg_writer_mod
+
+# MoviePy 0.2.x icinde ffmpeg_write_video'ya fps None gelirse 24 olarak zorla
+_orijinal_write_video = ffmpeg_writer_mod.ffmpeg_write_video
+
+
+def _fps_guvenli_write_video(
+    clip,
+    filename,
+    fps=24,
+    codec="libx264",
+    bitrate=None,
+    preset="medium",
+    logfile=False,
+    threads=None,
+    ffmpeg_params=None,
+    write_logfile=False,
+    audiofile=None,
+    verbose=True,
+    progress_bar=True,
+):
+    if fps is None:
+        fps = getattr(clip, "fps", None) or 24
+    return _orijinal_write_video(
+        clip,
+        filename,
+        fps=fps,
+        codec=codec,
+        bitrate=bitrate,
+        preset=preset,
+        logfile=logfile,
+        threads=threads,
+        ffmpeg_params=ffmpeg_params,
+        write_logfile=write_logfile,
+        audiofile=audiofile,
+        verbose=verbose,
+        progress_bar=progress_bar,
+    )
+
+
+ffmpeg_writer_mod.ffmpeg_write_video = _fps_guvenli_write_video
 
 
 def plani_oku(yol: str) -> dict:
@@ -27,10 +80,8 @@ def altyazi_ve_sahne_dizisi_uret(
     if os.path.exists(gorsel_yolu):
         img = Image.open(gorsel_yolu).convert("RGB").resize((genislik, yukseklik))
     else:
-        # Gorsel henuz yoksa koyu arka plan kullanir
         img = Image.new("RGB", (genislik, yukseklik), (22, 27, 42))
 
-    # Altyazi icin alt kisimda yari saydam koyu bant olustur
     overlay = Image.new("RGBA", (genislik, yukseklik), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
@@ -76,7 +127,7 @@ def klip_olustur(plan_yolu: str = "data/sarki_plani.json") -> None:
             boyut=(1280, 720),
         )
 
-        klip = ImageClip(kare_dizisi).set_duration(sure)
+        klip = ImageClip(kare_dizisi).set_duration(sure).set_fps(24)
         if index > 0 and gecis_suresi > 0:
             klip = klip.crossfadein(gecis_suresi)
 
@@ -84,11 +135,14 @@ def klip_olustur(plan_yolu: str = "data/sarki_plani.json") -> None:
 
     padding = -gecis_suresi if len(klipler) > 1 else 0.0
     final_video = concatenate_videoclips(klipler, method="compose", padding=padding)
+    final_video.fps = 24
 
     ses_yolu = plan["ses_dosyasi"]
     if os.path.exists(ses_yolu):
         ses = AudioFileClip(ses_yolu).subclip(0, final_video.duration)
+        ses.fps = 44100
         final_video = final_video.set_audio(ses)
+        final_video.fps = 24
 
     cikti_yolu = plan["cikti_dosyasi"]
     os.makedirs(os.path.dirname(cikti_yolu), exist_ok=True)
