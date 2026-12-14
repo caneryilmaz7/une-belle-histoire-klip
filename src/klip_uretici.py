@@ -1,5 +1,6 @@
 import json
 import os
+import imageio
 import numpy as np
 
 # NumPy 2.x uyumlulugu icin moviepy 0.2.x icindeki np.fromstring cagrisini yonlendir
@@ -15,52 +16,7 @@ def _frombuffer_uyumlu(s, dtype=float, count=-1, sep="", like=None):
 np.fromstring = _frombuffer_uyumlu
 
 from PIL import Image, ImageDraw, ImageFont
-from moviepy.editor import (
-    AudioFileClip,
-    ImageClip,
-    concatenate_videoclips,
-)
-import moviepy.video.io.ffmpeg_writer as ffmpeg_writer_mod
-
-# MoviePy 0.2.x icinde ffmpeg_write_video'ya fps None gelirse 24 olarak zorla
-_orijinal_write_video = ffmpeg_writer_mod.ffmpeg_write_video
-
-
-def _fps_guvenli_write_video(
-    clip,
-    filename,
-    fps=24,
-    codec="libx264",
-    bitrate=None,
-    preset="medium",
-    logfile=False,
-    threads=None,
-    ffmpeg_params=None,
-    write_logfile=False,
-    audiofile=None,
-    verbose=True,
-    progress_bar=True,
-):
-    if fps is None:
-        fps = getattr(clip, "fps", None) or 24
-    return _orijinal_write_video(
-        clip,
-        filename,
-        fps=fps,
-        codec=codec,
-        bitrate=bitrate,
-        preset=preset,
-        logfile=logfile,
-        threads=threads,
-        ffmpeg_params=ffmpeg_params,
-        write_logfile=write_logfile,
-        audiofile=audiofile,
-        verbose=verbose,
-        progress_bar=progress_bar,
-    )
-
-
-ffmpeg_writer_mod.ffmpeg_write_video = _fps_guvenli_write_video
+from moviepy.editor import AudioFileClip
 
 
 def plani_oku(yol: str) -> dict:
@@ -70,11 +26,11 @@ def plani_oku(yol: str) -> dict:
         return json.load(f)
 
 
-def altyazi_ve_sahne_dizisi_uret(
+def sahne_karesi_uret(
     gorsel_yolu: str,
     altyazi: str,
     boyut: tuple[int, int] = (1280, 720),
-) -> np.ndarray:
+) -> Image.Image:
     genislik, yukseklik = boyut
 
     if os.path.exists(gorsel_yolu):
@@ -106,47 +62,62 @@ def altyazi_ve_sahne_dizisi_uret(
 
     draw.text((metin_x, metin_y), altyazi, fill=(255, 255, 255, 255), font=font)
 
-    img_rgba = img.convert("RGBA")
-    birlesik = Image.alpha_composite(img_rgba, overlay).convert("RGB")
-    return np.array(birlesik)
+    return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
 
 
-def klip_olustur(plan_yolu: str = "data/sarki_plani.json") -> None:
+def klip_olustur(plan_yolu: str = "data/sarki_plani.json", fps: int = 24) -> None:
     plan = plani_oku(plan_yolu)
     gecis_suresi = float(plan.get("gecis_suresi", 1.0))
-    klipler = []
+    sahneler = plan["sahneler"]
 
-    for index, sahne in enumerate(plan["sahneler"]):
+    sahne_verileri = []
+    for sahne in sahneler:
         sure = float(sahne["bitis"]) - float(sahne["baslangic"])
         if sure <= 0:
             raise ValueError(f"Sahne {sahne['id']} suresi gecersiz.")
-
-        kare_dizisi = altyazi_ve_sahne_dizisi_uret(
-            gorsel_yolu=sahne["gorsel"],
-            altyazi=sahne["altyazi"],
-            boyut=(1280, 720),
-        )
-
-        klip = ImageClip(kare_dizisi).set_duration(sure).set_fps(24)
-        if index > 0 and gecis_suresi > 0:
-            klip = klip.crossfadein(gecis_suresi)
-
-        klipler.append(klip)
-
-    padding = -gecis_suresi if len(klipler) > 1 else 0.0
-    final_video = concatenate_videoclips(klipler, method="compose", padding=padding)
-    final_video.fps = 24
-
-    ses_yolu = plan["ses_dosyasi"]
-    if os.path.exists(ses_yolu):
-        ses = AudioFileClip(ses_yolu).subclip(0, final_video.duration)
-        ses.fps = 44100
-        final_video = final_video.set_audio(ses)
-        final_video.fps = 24
+        kare = sahne_karesi_uret(sahne["gorsel"], sahne["altyazi"], (1280, 720))
+        sahne_verileri.append((sure, kare))
 
     cikti_yolu = plan["cikti_dosyasi"]
     os.makedirs(os.path.dirname(cikti_yolu), exist_ok=True)
-    final_video.write_videofile(cikti_yolu, fps=24, codec="libx264", audio_codec="aac")
+    sessiz_video = cikti_yolu.replace(".mp4", "_sessiz.mp4")
+
+    writer = imageio.get_writer(sessiz_video, fps=fps, codec="libx264")
+    try:
+        for idx, (sure, kare) in enumerate(sahne_verileri):
+            kare_sayisi = max(1, int(round(sure * fps)))
+            onceki_kare = sahne_verileri[idx - 1][1] if idx > 0 else None
+            gecis_kare_sayisi = int(round(gecis_suresi * fps)) if (onceki_kare is not None and gecis_suresi > 0) else 0
+
+            for f_idx in range(kare_sayisi):
+                if f_idx < gecis_kare_sayisi and onceki_kare is not None:
+                    alpha = (f_idx + 1) / float(gecis_kare_sayisi + 1)
+                    kare_karisimi = Image.blend(onceki_kare, kare, alpha)
+                    writer.append_data(np.array(kare_karisimi))
+                else:
+                    writer.append_data(np.array(kare))
+    finally:
+        writer.close()
+
+    toplam_sure = sum(sure for sure, _ in sahne_verileri)
+    ses_yolu = plan["ses_dosyasi"]
+
+    if os.path.exists(ses_yolu):
+        from moviepy.editor import VideoFileClip
+
+        video_klip = VideoFileClip(sessiz_video)
+        ses_klip = AudioFileClip(ses_yolu).subclip(0, min(toplam_sure, video_klip.duration))
+        final_klip = video_klip.set_audio(ses_klip)
+        final_klip.fps = fps
+        final_klip.write_videofile(cikti_yolu, fps=fps, codec="libx264", audio_codec="aac")
+        video_klip.close()
+        ses_klip.close()
+        if os.path.exists(sessiz_video):
+            os.remove(sessiz_video)
+    else:
+        if os.path.exists(cikti_yolu):
+            os.remove(cikti_yolu)
+        os.rename(sessiz_video, cikti_yolu)
 
 
 if __name__ == "__main__":
